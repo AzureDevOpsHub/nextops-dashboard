@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nextops-dashboard
+  namespace: nextops-ns
+spec:
+  selector:
+    matchLabels:
+      app: nextops-dashboard
+  template:
+    metadata:
+      labels:
+        app: nextops-dashboard
+    spec:
+      containers:
+      - name: nextops-dashboard
+        image: acrnextops.azurecr.io/nextops-dashboard:latest
+        ports:
+        - containerPort: 80

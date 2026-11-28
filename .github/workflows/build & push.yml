@@ -1,41 +1,52 @@
-name: Build and Push to ACR
+
+name: Build and Deploy Frontend to AKS
 
 on:
   push:
-    branches: [ main ]
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
-  id-token: write   # OIDC ke liye zaroori
+  id-token: write
   contents: read
 
 env:
-  ACR_NAME: nextopscr
-  REGISTRY: nextopscr.azurecr.io
+  ACR_NAME: acrnextops
+  REGISTRY: acrnextops.azurecr.io
   IMAGE_NAME: nextops-dashboard
+  RESOURCE_GROUP: rg-nextops
+  AKS_CLUSTER: nextops-cluster
+  NAMESPACE: nextops-ns
 
 jobs:
-  build-and-push:
+  build-and-deploy:
     runs-on: ubuntu-latest
 
     steps:
+      # Step 1: Checkout source code
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Azure login (OIDC)
+      # Step 2: Azure authentication using OIDC
+      - name: Azure Login using OIDC
         uses: azure/login@v2
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      # Step 3: Login to Azure Container Registry
       - name: Login to ACR
-        run: az acr login --name ${{ env.ACR_NAME }}
+        run: |
+          az acr login --name $ACR_NAME
 
+      # Step 4: Configure Docker Buildx
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build and push image
+      # Step 5: Build and Push Frontend Docker Image
+      - name: Build and Push Frontend Image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -46,3 +57,62 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Step 6: Get AKS Credentials
+      - name: Get AKS Credentials
+        run: |
+          az aks get-credentials \
+            --resource-group $RESOURCE_GROUP \
+            --name $AKS_CLUSTER \
+            --overwrite-existing
+
+      # Step 7: Install kubectl and kubelogin
+      - name: Install AKS CLI Tools
+        run: |
+          az aks install-cli
+
+      # Step 8: Configure kubelogin for Azure CLI
+      - name: Configure kubelogin
+        run: |
+          kubelogin convert-kubeconfig -l azurecli
+
+      # Step 9: Verify AKS Access
+      - name: Verify AKS Access
+        run: |
+          kubectl get deployments -n $NAMESPACE
+
+      # Step 10: Apply Frontend Deployment
+      - name: Apply Frontend Deployment
+        run: |
+          kubectl apply -f ./manifest/deploy.yml
+
+      # Step 11: Apply Frontend Service
+      - name: Apply Frontend Service
+        run: |
+          kubectl apply -f ./manifest/service.yml
+
+      # Step 12: Update Frontend Image
+      - name: Update Frontend Image
+        run: |
+          kubectl set image deployment/nextops-dashboard \
+            nextops-dashboard=$REGISTRY/$IMAGE_NAME:${{ github.sha }} \
+            -n $NAMESPACE
+
+      # Step 13: Verify Deployment Rollout
+      - name: Verify Frontend Rollout
+        run: |
+          kubectl rollout status deployment/nextops-dashboard \
+            -n $NAMESPACE \
+            --timeout=180s
+
+      # Step 14: Verify Kubernetes Resources
+      - name: Check Frontend Resources
+        run: |
+          echo "Checking Frontend Deployment..."
+          kubectl get deployments -n $NAMESPACE
+
+          echo "Checking Frontend Pods..."
+          kubectl get pods -n $NAMESPACE
+
+          echo "Checking Frontend Services..."
+          kubectl get services -n $NAMESPACE
